@@ -56,7 +56,7 @@ This will start the bot and set the token and prefix for the instance so that yo
 
 1. **Load your cog in Discord**:
    Once the bot is running, use the following commands in Discord:
-   - `[p]paths add /path/to/cogs` (where `/path/to/cogs` is the absolute path to your `cogs/` folder)
+   - `[p]addpath /path/to/cogs` (where `/path/to/cogs` is the absolute path to your `cogs/` folder)
    - `[p]load <cog_name>` (where `[p]` is your prefix)
 
 ## Troubleshooting
