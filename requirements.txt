@@ -15,7 +15,6 @@ markdown-it-py==3.0.0
 mdurl==0.1.2
 multidict==6.1.0
 orjson==3.10.15
-packaging @ file:///home/conda/feedstock_root/build_artifacts/bld/rattler-build_packaging_1769093650/work
 platformdirs==4.3.6
 propcache==0.2.0
 psutil==7.2.2
