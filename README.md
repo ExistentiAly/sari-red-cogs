@@ -66,3 +66,4 @@ If you see "Command not found" for `redbot`, ensure you are using `conda run -n 
 
 - `redbot-setup`: Manage instances.
 - `pip install -r requirements.txt`: Reinstall dependencies if needed.
+- `conda run -n red-env python -m unittest discover tests`: Run the test suite.
