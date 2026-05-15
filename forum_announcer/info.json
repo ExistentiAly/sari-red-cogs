@@ -1,11 +1,11 @@
 {
-    "author": ["Alyson Smith"],
+    "author": ["sariarra"],
     "description": "Announces new forum topics in a registered text channel.",
     "disabled": false,
     "end_user_data_statement": "This cog does not persistently store any end-user data. It only stores channel IDs and message templates for configuration purposes.",
     "hidden": false,
     "install_msg": "Thank you for installing Forum Announcer! Use `[p]forumset setup` to get started.",
-    "name": "Forum Announcer",
+    "name": "forum_announcer",
     "required_cogs": {},
     "requirements": [],
     "short": "Announce forum topics to text channels.",
