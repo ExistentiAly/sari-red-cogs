@@ -29,12 +29,6 @@ You don't need to activate the environment. Just use `conda run -n red-env` befo
    ```
    *Note: You will need to provide your bot token on the first run.*
 
-2. **Deploy Cogs**:
-   - Use the helper script:
-     ```bash
-     python deploy_cog.py <cog_name>
-     ```
-
 #### Option B: Manually Source Conda
 If you prefer activating the environment, run this first:
 ```bash
@@ -52,12 +46,31 @@ conda activate red-env
 
 This will start the bot and set the token and prefix for the instance so that you can use the bot immediately.
 
-## Detailed Instructions
+### Deploying Cogs
 
-1. **Load your cog in Discord**:
-   Once the bot is running, use the following commands in Discord:
-   - `[p]addpath /path/to/cogs` (where `/path/to/cogs` is the absolute path to your `cogs/` folder)
-   - `[p]load <cog_name>` (where `[p]` is your prefix)
+#### Step 1: Ensure your bot is running
+Run:
+```bash
+conda run -n red-env redbot dev-instance
+```
+*(If you get an error that conda is not initialized, try: `source /usr/etc/profile.d/conda.sh` before running)*
+
+#### Step 2: Add your cogs path
+In Discord, type:
+```
+[p]paths add <path-to-cog root-dir>/sari-red-cogs/cogs
+```
+*(Replace `<path-to-cog root-dir>` with the actual absolute path if different)*
+
+#### Step 3: Load the cog
+In Discord, type:
+```
+[p]load <cog_name>
+```
+
+### Tips
+- **To reload**: `[p]reload <cog_name>`
+- **To check loaded cogs**: `[p]cogs`
 
 ## Troubleshooting
 If you see "Command not found" for `redbot`, ensure you are using `conda run -n red-env` or have activated the environment correctly.
