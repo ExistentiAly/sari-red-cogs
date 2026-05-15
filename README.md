@@ -58,15 +58,32 @@ conda run -n red-env redbot dev-instance
 #### Step 2: Add your cogs path
 In Discord, type:
 ```
-[p]paths add <path-to-cog root-dir>/sari-red-cogs/cogs
+[p]paths add /home/sariarra/dev/projects/sari-red-cogs
 ```
-*(Replace `<path-to-cog root-dir>` with the actual absolute path if different)*
+*(Replace `/home/sariarra/dev/projects/sari-red-cogs` with the actual absolute path to your repo if different)*
 
 #### Step 3: Load the cog
 In Discord, type:
 ```
 [p]load <cog_name>
 ```
+
+### Deploying via GitHub (Downloader)
+
+If you are using Red's Downloader to install from a remote repo:
+
+1. **Add the repo**:
+   ```
+   [p]repo add sari-red-cogs <your-repo-url>
+   ```
+2. **Install the cog**:
+   ```
+   [p]cog install sari-red-cogs forum_announcer
+   ```
+3. **Load it**:
+   ```
+   [p]load forum_announcer
+   ```
 
 ### Tips
 - **To reload**: `[p]reload <cog_name>`

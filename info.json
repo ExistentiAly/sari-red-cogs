@@ -1,0 +1,7 @@
+{
+    "AUTHOR": ["sariarra"],
+    "DESCRIPTION": "A collection of custom Red cogs for Discord.",
+    "INSTALL_MSG": "Thank you for adding sariarra's cogs! Use `[p]cog install sari-red-cogs forum_announcer` to install the announcer.",
+    "NAME": "sari-red-cogs",
+    "SHORT": "Custom Red cogs."
+}
