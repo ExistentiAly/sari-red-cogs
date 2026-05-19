@@ -1,0 +1,14 @@
+{
+    "author": ["sariarra"],
+    "description": "Periodically summarizes active and new threads in forum channels.",
+    "disabled": false,
+    "end_user_data_statement": "This cog does not persistently store any end-user data. It only stores channel IDs and timing configuration.",
+    "hidden": false,
+    "install_msg": "Thank you for installing Forum Summary! Use `[p]forumsummary set` to get started.",
+    "name": "forum_summary",
+    "required_cogs": {},
+    "requirements": [],
+    "short": "Summarize forum activity.",
+    "tags": ["forum", "summary", "utility"],
+    "type": "COG"
+}
