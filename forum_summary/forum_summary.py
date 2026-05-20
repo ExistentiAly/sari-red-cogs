@@ -98,6 +98,13 @@ class ForumSummary(commands.Cog):
 
     async def _get_post_count(self, thread: discord.Thread, after: datetime.datetime) -> int:
         """Returns the number of messages in a thread after a certain time."""
+        # Check last_message_id first for optimization
+        if hasattr(thread, "last_message_id") and thread.last_message_id:
+            # Snowflake to datetime conversion
+            last_msg_time = discord.utils.snowflake_time(thread.last_message_id)
+            if last_msg_time <= after:
+                return 0
+
         count = 0
         try:
             async for _ in thread.history(after=after, limit=None):
@@ -119,29 +126,25 @@ class ForumSummary(commands.Cog):
         for thread in forum.threads:
             if thread.created_at > last_run:
                 new_threads.append(thread)
-            elif thread.archive_timestamp and thread.archive_timestamp > last_run:
-                active_threads.append(thread)
-            # If it's active and wasn't archived, we check last message?
-            # Discord API doesn't give us a super easy "last message timestamp" for all threads at once efficiently
-            # but thread.archive_timestamp is updated on activity too for threads that are active.
-            # Actually thread.last_message_id is available.
+            else:
+                # For threads created before last_run, check if they had new messages
+                count = await self._get_post_count(thread, last_run)
+                if count > 0:
+                    active_threads.append(thread)
         
         # Archived threads
         try:
             async for thread in forum.archived_threads(before=None):
                 if thread.archive_timestamp < last_run:
-                    # If it was archived before last run, it's probably not "newly active"
-                    # But it could have been created after last run and then archived.
-                    if thread.created_at > last_run:
-                        if thread not in new_threads:
-                            new_threads.append(thread)
-                    else:
-                        break # Optimization: archived_threads is sorted by archive_timestamp descending
+                    # Archived threads are sorted by archive_timestamp descending.
+                    # If this one was archived before last_run, all subsequent ones also were.
+                    break
                 
                 if thread.created_at > last_run:
                     if thread not in new_threads:
                         new_threads.append(thread)
-                elif thread.archive_timestamp > last_run:
+                else:
+                    # thread.archive_timestamp >= last_run means it was active/archived recently
                     if thread not in active_threads:
                         active_threads.append(thread)
         except Exception:
@@ -166,12 +169,17 @@ class ForumSummary(commands.Cog):
             new_threads_formatted = []
             for t in new_threads[:10]:
                 count = await self._get_post_count(t, last_run)
-                new_threads_formatted.append(f"• {t.name} ([Link]({t.jump_url})) - {count} {'post' if count == 1 else 'posts'}")
+                if count > 0:
+                    new_threads_formatted.append(f"• {t.name} ([Link]({t.jump_url})) - {count} {'post' if count == 1 else 'posts'}")
+                else:
+                    # If somehow count is 0 (shouldn't happen for new_threads, but for safety)
+                    new_threads_formatted.append(f"• {t.name} ([Link]({t.jump_url}))")
             
-            new_threads_text = "\n".join(new_threads_formatted)
-            if len(new_threads) > 10:
-                new_threads_text += f"\n*...and {len(new_threads) - 10} more*"
-            embed.add_field(name="New Threads", value=new_threads_text, inline=False)
+            if new_threads_formatted:
+                new_threads_text = "\n".join(new_threads_formatted)
+                if len(new_threads) > 10:
+                    new_threads_text += f"\n*...and {len(new_threads) - 10} more*"
+                embed.add_field(name="New Threads", value=new_threads_text, inline=False)
 
         if active_threads:
             # Avoid duplication (a new thread might also be active)
