@@ -15,7 +15,8 @@ class ForumSummary(commands.Cog):
         self.bot = bot
         self.config = Config.get_conf(self, identifier=2738491024)
         default_guild = {
-            "forums": {}, # forum_id: {announcement_channel_id: {interval: minutes, last_run: timestamp}}
+            "forums": {}, # forum_id: {announcement_channel_id: {schedule: str, time: str, last_run: timestamp}}
+            "timezone": "UTC",
         }
         self.config.register_guild(**default_guild)
         self.summary_task.start()
@@ -34,6 +35,12 @@ class ForumSummary(commands.Cog):
             if not guild:
                 continue
             
+            guild_tz_name = settings.get("timezone", "UTC")
+            try:
+                guild_tz = zoneinfo.ZoneInfo(guild_tz_name)
+            except Exception:
+                guild_tz = datetime.timezone.utc
+
             forums_data = settings.get("forums", {})
             for forum_id_str, channels in forums_data.items():
                 forum_id = int(forum_id_str)
@@ -42,33 +49,47 @@ class ForumSummary(commands.Cog):
                     continue
                 
                 for channel_id_str, config in channels.items():
-                    interval = config.get("interval", 1440) # Default 1 day
+                    schedule = config.get("schedule", "daily")
                     last_run_ts = config.get("last_run", 0)
                     last_run_utc = datetime.datetime.fromtimestamp(last_run_ts, datetime.timezone.utc)
                     
-                    time_str = config.get("time", "00:00UTC")
-                    # Support HH:MM[Timezone] where Timezone can be something like America/New_York or UTC
-                    match = re.match(r"^(\d{2}):(\d{2})(.+)$", time_str)
+                    time_str = config.get("time", "00:00")
+                    match = re.match(r"^(\d{2}):(\d{2})(.*)$", time_str)
                     if not match:
                         continue
                     
                     target_hour = int(match.group(1))
                     target_minute = int(match.group(2))
-                    tz_name = match.group(3)
-
-                    try:
-                        tz = zoneinfo.ZoneInfo(tz_name)
-                    except Exception:
-                        # Fallback to UTC if timezone is invalid or Z/UTC
-                        tz = datetime.timezone.utc
+                    # Backward compatibility for old time format with embedded timezone
+                    tz_suffix = match.group(3)
+                    if tz_suffix:
+                        try:
+                            tz = zoneinfo.ZoneInfo(tz_suffix)
+                        except Exception:
+                            tz = guild_tz
+                    else:
+                        tz = guild_tz
 
                     # Get current time in target timezone
                     now_tz = now_utc.astimezone(tz)
                     
-                    # Check if it's time to run based on interval
-                    if (now_utc - last_run_utc).total_seconds() / 60 >= interval:
-                        # Check if we are at the scheduled time of day in the target timezone
-                        if now_tz.hour == target_hour and now_tz.minute == target_minute:
+                    # Check if it's the right time
+                    if now_tz.hour == target_hour and now_tz.minute == target_minute:
+                        # Check if it's been long enough since last run
+                        # For daily: at least 23 hours
+                        # For weekly: at least 6 days
+                        elapsed = (now_utc - last_run_utc).total_seconds()
+                        should_run = False
+                        if schedule == "daily" and elapsed >= 23 * 3600:
+                            should_run = True
+                        elif schedule == "weekly" and elapsed >= 6 * 24 * 3600:
+                            # For weekly, we also want it to be on a specific day?
+                            # Prompt didn't specify. Usually weekly means same day every week.
+                            # If we just check elapsed >= 6 days and it's the right time,
+                            # it will fire on the same day of the week it was added or last ran.
+                            should_run = True
+                        
+                        if should_run:
                             target_channel = guild.get_channel(int(channel_id_str))
                             if target_channel and isinstance(target_channel, discord.TextChannel):
                                 await self.send_summary(forum_channel, target_channel, last_run_utc)
@@ -179,33 +200,41 @@ class ForumSummary(commands.Cog):
         """Settings for forum summary."""
         pass
 
+    @forumsummary.command(name="timezone")
+    async def set_timezone(self, ctx, tz: str):
+        """
+        Set the guild-level timezone for forum summaries.
+        
+        Use IANA timezone names (e.g., America/New_York).
+        """
+        try:
+            zoneinfo.ZoneInfo(tz)
+        except Exception:
+            await ctx.send(f"Invalid timezone: `{tz}`. Please use IANA timezone names.")
+            return
+
+        await self.config.guild(ctx.guild).timezone.set(tz)
+        await ctx.send(f"Guild timezone set to `{tz}`.")
+
     @forumsummary.command(name="add")
-    async def add_summary(self, ctx, forum: discord.ForumChannel, channel: discord.TextChannel, time_str: str, interval_minutes: int = 1440):
+    async def add_summary(self, ctx, forum: discord.ForumChannel, channel: discord.TextChannel, schedule: str, time_str: str):
         """
         Add a forum summary.
         
-        `time_str` should be in HH:MMTimezone format (e.g. 09:00UTC or 13:30America/New_York).
-        `interval_minutes` defaults to 1440 (24 hours).
+        `schedule` should be 'daily' or 'weekly'.
+        `time_str` should be in HH:MM format (e.g. 09:00).
         """
-        if interval_minutes < 1:
-            await ctx.send("Interval must be at least 1 minute.")
+        schedule = schedule.lower()
+        if schedule not in ["daily", "weekly"]:
+            await ctx.send("Schedule must be 'daily' or 'weekly'.")
             return
 
-        # Simple validation of time_str HH:MMTimezone
         import re
-        match = re.match(r"^([01]\d|2[0-3]):([0-5]\d)(.+)$", time_str)
+        match = re.match(r"^([01]\d|2[0-3]):([0-5]\d)$", time_str)
         if not match:
-            await ctx.send("Invalid time format. Please use HH:MMTimezone (e.g., 09:00UTC or 09:00America/New_York).")
+            await ctx.send("Invalid time format. Please use HH:MM (e.g., 09:00).")
             return
         
-        tz_name = match.group(3)
-        try:
-            zoneinfo.ZoneInfo(tz_name)
-        except Exception:
-            if tz_name.upper() not in ["Z", "UTC"]:
-                await ctx.send(f"Invalid timezone: `{tz_name}`. Please use IANA timezone names (e.g., America/New_York).")
-                return
-
         async with self.config.guild(ctx.guild).forums() as forums:
             f_id = str(forum.id)
             c_id = str(channel.id)
@@ -213,12 +242,12 @@ class ForumSummary(commands.Cog):
                 forums[f_id] = {}
             
             forums[f_id][c_id] = {
-                "interval": interval_minutes,
+                "schedule": schedule,
                 "time": time_str,
                 "last_run": datetime.datetime.now(datetime.timezone.utc).timestamp()
             }
         
-        await ctx.send(f"Summary set for {forum.mention} to {channel.mention} at {time_str} every {interval_minutes} minutes.")
+        await ctx.send(f"Summary set for {forum.mention} to {channel.mention} {schedule} at {time_str}.")
 
     @forumsummary.command(name="remove")
     async def remove_summary(self, ctx, forum: discord.ForumChannel, channel: discord.TextChannel):
@@ -237,12 +266,15 @@ class ForumSummary(commands.Cog):
     @forumsummary.command(name="list")
     async def list_summaries(self, ctx):
         """List configured forum summaries."""
-        forums_data = await self.config.guild(ctx.guild).forums()
+        guild_settings = await self.config.guild(ctx.guild).all()
+        forums_data = guild_settings.get("forums", {})
+        guild_tz = guild_settings.get("timezone", "UTC")
+        
         if not forums_data:
-            await ctx.send("No summaries configured.")
+            await ctx.send(f"No summaries configured. (Guild Timezone: {guild_tz})")
             return
         
-        text = "**Forum Summaries**\n"
+        text = f"**Forum Summaries** (Guild Timezone: {guild_tz})\n"
         for f_id_str, channels in forums_data.items():
             forum = ctx.guild.get_channel(int(f_id_str))
             f_text = forum.mention if forum else f"ID: {f_id_str}"
@@ -250,10 +282,10 @@ class ForumSummary(commands.Cog):
             for c_id_str, config in channels.items():
                 channel = ctx.guild.get_channel(int(c_id_str))
                 c_text = channel.mention if channel else f"ID: {c_id_str}"
-                interval = config.get("interval")
-                time_str = config.get("time", "00:00UTC")
+                schedule = config.get("schedule", "daily")
+                time_str = config.get("time", "00:00")
                 last_run = config.get("last_run")
-                text += f"→ {c_text} (Time: {time_str}, Every {interval}m, Last: <t:{int(last_run)}:R>)\n"
+                text += f"→ {c_text} ({schedule.capitalize()} at {time_str}, Last: <t:{int(last_run)}:R>)\n"
         
         await ctx.send(text)
 
@@ -265,23 +297,23 @@ class ForumSummary(commands.Cog):
         Outputs the activity summary for the given forum in the current channel.
         Uses the existing configuration parameters to determine the lookback window.
         """
-        forums_data = await self.config.guild(ctx.guild).forums()
+        guild_settings = await self.config.guild(ctx.guild).all()
+        forums_data = guild_settings.get("forums", {})
+        guild_tz_name = guild_settings.get("timezone", "UTC")
         f_id = str(forum.id)
         
         if f_id not in forums_data or not forums_data[f_id]:
-            await ctx.send(f"No summary configured for {forum.mention}. Please add one first to set the interval.")
+            await ctx.send(f"No summary configured for {forum.mention}. Please add one first to set the schedule.")
             return
             
-        # Get the first configured interval for this forum
-        # The requirements say "Uses the existing configuration parameters to determine the lookback window"
-        # If there are multiple, we'll just pick the first one.
+        # Get the first configured summary for this forum
         first_channel_id = next(iter(forums_data[f_id]))
         config = forums_data[f_id][first_channel_id]
-        interval = config.get("interval", 1440)
-        time_str = config.get("time", "00:00UTC")
+        schedule = config.get("schedule", "daily")
+        time_str = config.get("time", "00:00")
         
         import re
-        match = re.match(r"^(\d{2}):(\d{2})(.+)$", time_str)
+        match = re.match(r"^(\d{2}):(\d{2})(.*)$", time_str)
         
         now_utc = datetime.datetime.now(datetime.timezone.utc)
         next_run_utc = None
@@ -289,12 +321,15 @@ class ForumSummary(commands.Cog):
         if match:
             target_hour = int(match.group(1))
             target_minute = int(match.group(2))
-            tz_name = match.group(3)
-
-            try:
-                tz = zoneinfo.ZoneInfo(tz_name)
-            except Exception:
-                tz = datetime.timezone.utc
+            tz_suffix = match.group(3)
+            
+            if tz_suffix:
+                try:
+                    tz = zoneinfo.ZoneInfo(tz_suffix)
+                except Exception:
+                    tz = zoneinfo.ZoneInfo(guild_tz_name)
+            else:
+                tz = zoneinfo.ZoneInfo(guild_tz_name)
             
             # Calculate the next scheduled summary time in the target timezone
             now_tz = now_utc.astimezone(tz)
@@ -307,14 +342,18 @@ class ForumSummary(commands.Cog):
             next_run_utc = next_run_tz.astimezone(datetime.timezone.utc)
                 
             # Count back from the next summary time
-            last_run = next_run_utc - datetime.timedelta(minutes=interval)
+            if schedule == "weekly":
+                last_run = next_run_utc - datetime.timedelta(days=7)
+            else:
+                last_run = next_run_utc - datetime.timedelta(days=1)
         else:
-            last_run = now_utc - datetime.timedelta(minutes=interval)
+            # Fallback
+            last_run = now_utc - datetime.timedelta(days=1)
         
         if next_run_utc:
             await ctx.send(f"Generating test summary for {forum.mention} since <t:{int(last_run.timestamp())}:f> (based on next scheduled run at <t:{int(next_run_utc.timestamp())}:t>)...")
         else:
-            await ctx.send(f"Generating test summary for {forum.mention} with a {interval} minute lookback window...")
+            await ctx.send(f"Generating test summary for {forum.mention}...")
         await self.send_summary(forum, ctx.channel, last_run)
 
     @summary_task.before_loop
