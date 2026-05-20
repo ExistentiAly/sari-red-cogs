@@ -52,6 +52,41 @@ class MockConfigContextManager:
 from forum_summary.forum_summary import ForumSummary
 
 class TestForumSummary(unittest.IsolatedAsyncioTestCase):
+    async def test_send_summary_active_old_thread(self):
+        target = AsyncMock(spec=discord.TextChannel)
+        forum = MagicMock(spec=discord.ForumChannel)
+        forum.name = "My Forum"
+        
+        # An old thread created 10 days ago
+        old_thread = MagicMock(spec=discord.Thread)
+        old_thread.name = "Old Active Thread"
+        old_thread.jump_url = "https://discord.com/threads/old"
+        old_thread.created_at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=10)
+        old_thread.archive_timestamp = datetime.datetime.now(datetime.timezone.utc) # Recently active
+        
+        # Mock thread history for post count
+        async def mock_history_2(*args, **kwargs):
+            yield MagicMock()
+            yield MagicMock()
+            
+        old_thread.history.side_effect = mock_history_2
+        
+        forum.threads = [old_thread]
+        forum.archived_threads.side_effect = lambda **kwargs: AsyncMock() # Empty async iterator
+        
+        # Lookback window is 7 days
+        last_run = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=7)
+        
+        await self.cog.send_summary(forum, target, last_run)
+        
+        target.send.assert_called_once()
+        _, kwargs = target.send.call_args
+        embed = kwargs.get("embed")
+        self.assertIsNotNone(embed)
+        # Check if the old thread is in Active Threads
+        active_field = next((f for f in embed.fields if f.name == "Active Threads"), None)
+        self.assertIsNotNone(active_field, "Active Threads field should be present")
+        self.assertIn("Old Active Thread", active_field.value)
     def setUp(self):
         self.bot = MagicMock()
         # Mocking tasks.loop and Config.get_conf
