@@ -28,6 +28,13 @@ Configure the server-wide timezone used for all summaries:
 ```
 - `<timezone>`: IANA timezone name (e.g., `America/New_York`, `Europe/London`, `UTC`).
 
+### Set Weekly Summary Day
+Configure the day of the week for all weekly summaries:
+```
+[p]forumsummary weeklyday <day>
+```
+- `<day>`: Monday-Sunday (e.g., `Monday`, `Friday`, `Sunday`).
+
 ### Add a Summary
 To start summarizing a forum channel into a text channel:
 ```
@@ -40,7 +47,7 @@ To start summarizing a forum channel into a text channel:
 
 **Example:**
 `[p]forumsummary add #general-discussion #news daily 09:00` (Summarizes every day at 09:00 in the guild's timezone)
-`[p]forumsummary add #general-discussion #news weekly 12:00` (Summarizes every week at 12:00)
+`[p]forumsummary add #general-discussion #news weekly 12:00` (Summarizes every week on the configured `weeklyday` at 12:00)
 
 ### Remove a Summary
 To stop summarizing a forum to a specific channel:
