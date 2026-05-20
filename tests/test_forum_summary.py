@@ -79,6 +79,19 @@ class TestForumSummary(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(guild_data["forums"]["456"]["789"]["time"], "09:00")
         ctx.send.assert_called_once()
 
+    async def test_set_weekly_day(self):
+        ctx = MagicMock()
+        ctx.guild.id = 123
+        
+        await self.cog.set_weekly_day(ctx, "Friday")
+        guild_data = await self.cog.config.guild(ctx.guild).all()
+        self.assertEqual(guild_data["weekly_day"], 4)
+        ctx.send.assert_called_with("Weekly summaries will now be posted on Friday.")
+
+        await self.cog.set_weekly_day(ctx, "0") # Monday
+        guild_data = await self.cog.config.guild(ctx.guild).all()
+        self.assertEqual(guild_data["weekly_day"], 0)
+
     async def test_remove_summary(self):
         ctx = MagicMock()
         ctx.guild.id = 123
@@ -139,6 +152,42 @@ class TestForumSummary(unittest.IsolatedAsyncioTestCase):
         # Check last_run was NOT updated
         guild_data = await self.cog.config.guild(ctx.guild).all()
         self.assertEqual(guild_data["forums"]["456"]["789"]["last_run"], 0)
+
+    async def test_test_summary_weekly(self):
+        ctx = MagicMock()
+        ctx.guild.id = 123
+        ctx.channel = MagicMock(spec=discord.TextChannel)
+        forum = MagicMock(spec=discord.ForumChannel)
+        forum.id = 456
+        forum.mention = "#forum"
+        forum.threads = []
+        forum.archived_threads = MagicMock()
+        
+        async def mock_async_iterator(*args, **kwargs):
+            if False: yield None
+        forum.archived_threads.side_effect = mock_async_iterator
+
+        # Manually inject data (weekly, 12:00, UTC, Sunday=6)
+        async with self.cog.config.guild(ctx.guild).forums() as forums:
+            forums["456"] = {"789": {"schedule": "weekly", "time": "12:00", "last_run": 0}}
+        await self.cog.config.guild(ctx.guild).timezone.set("UTC")
+        await self.cog.config.guild(ctx.guild).weekly_day.set(6)
+            
+        # Mock time to 2023-01-04 (Wednesday) 12:00 UTC
+        with patch('datetime.datetime') as mock_datetime:
+            now = datetime.datetime(2023, 1, 4, 12, 0, tzinfo=datetime.timezone.utc)
+            mock_datetime.now.return_value = now
+            mock_datetime.fromtimestamp = datetime.datetime.fromtimestamp
+            mock_datetime.timezone = datetime.timezone
+            
+            # If now is Wed 2023-01-04, next run is Sun 2023-01-08 12:00
+            # Lookback window starts 7 days before next run: Sun 2023-01-01 12:00
+            expected_last_run_ts = int(datetime.datetime(2023, 1, 1, 12, 0, tzinfo=datetime.timezone.utc).timestamp())
+            
+            await self.cog.test_summary(ctx, forum)
+            
+            args, _ = ctx.send.call_args_list[-1]
+            self.assertIn(f"since <t:{expected_last_run_ts}:f>", args[0])
 
     async def test_send_summary_format(self):
         target = AsyncMock(spec=discord.TextChannel)

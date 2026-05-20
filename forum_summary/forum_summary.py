@@ -17,6 +17,7 @@ class ForumSummary(commands.Cog):
         default_guild = {
             "forums": {}, # forum_id: {announcement_channel_id: {schedule: str, time: str, last_run: timestamp}}
             "timezone": "UTC",
+            "weekly_day": 0, # Monday=0, Sunday=6
         }
         self.config.register_guild(**default_guild)
         self.summary_task.start()
@@ -77,17 +78,15 @@ class ForumSummary(commands.Cog):
                     if now_tz.hour == target_hour and now_tz.minute == target_minute:
                         # Check if it's been long enough since last run
                         # For daily: at least 23 hours
-                        # For weekly: at least 6 days
+                        # For weekly: at least 6 days AND correct day of week
                         elapsed = (now_utc - last_run_utc).total_seconds()
                         should_run = False
                         if schedule == "daily" and elapsed >= 23 * 3600:
                             should_run = True
                         elif schedule == "weekly" and elapsed >= 6 * 24 * 3600:
-                            # For weekly, we also want it to be on a specific day?
-                            # Prompt didn't specify. Usually weekly means same day every week.
-                            # If we just check elapsed >= 6 days and it's the right time,
-                            # it will fire on the same day of the week it was added or last ran.
-                            should_run = True
+                            guild_weekly_day = settings.get("weekly_day", 0)
+                            if now_tz.weekday() == guild_weekly_day:
+                                should_run = True
                         
                         if should_run:
                             target_channel = guild.get_channel(int(channel_id_str))
@@ -216,6 +215,32 @@ class ForumSummary(commands.Cog):
         await self.config.guild(ctx.guild).timezone.set(tz)
         await ctx.send(f"Guild timezone set to `{tz}`.")
 
+    @forumsummary.command(name="weeklyday")
+    async def set_weekly_day(self, ctx, day: str):
+        """
+        Set the guild-level day of the week for weekly summaries.
+        
+        `day` can be Monday-Sunday or 0-6 (0=Monday).
+        """
+        days = {
+            "monday": 0, "mon": 0, "0": 0,
+            "tuesday": 1, "tue": 1, "1": 1,
+            "wednesday": 2, "wed": 2, "2": 2,
+            "thursday": 3, "thu": 3, "3": 3,
+            "friday": 4, "fri": 4, "4": 4,
+            "saturday": 5, "sat": 5, "5": 5,
+            "sunday": 6, "sun": 6, "6": 6
+        }
+        day_lower = day.lower()
+        if day_lower not in days:
+            await ctx.send("Invalid day. Please use Monday-Sunday or 0-6.")
+            return
+        
+        day_num = days[day_lower]
+        await self.config.guild(ctx.guild).weekly_day.set(day_num)
+        day_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+        await ctx.send(f"Weekly summaries will now be posted on {day_names[day_num]}.")
+
     @forumsummary.command(name="add")
     async def add_summary(self, ctx, forum: discord.ForumChannel, channel: discord.TextChannel, schedule: str, time_str: str):
         """
@@ -269,12 +294,15 @@ class ForumSummary(commands.Cog):
         guild_settings = await self.config.guild(ctx.guild).all()
         forums_data = guild_settings.get("forums", {})
         guild_tz = guild_settings.get("timezone", "UTC")
+        weekly_day_num = guild_settings.get("weekly_day", 0)
+        day_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+        weekly_day = day_names[weekly_day_num]
         
         if not forums_data:
-            await ctx.send(f"No summaries configured. (Guild Timezone: {guild_tz})")
+            await ctx.send(f"No summaries configured. (TZ: {guild_tz}, Weekly Day: {weekly_day})")
             return
         
-        text = f"**Forum Summaries** (Guild Timezone: {guild_tz})\n"
+        text = f"**Forum Summaries** (TZ: {guild_tz}, Weekly Day: {weekly_day})\n"
         for f_id_str, channels in forums_data.items():
             forum = ctx.guild.get_channel(int(f_id_str))
             f_text = forum.mention if forum else f"ID: {f_id_str}"
@@ -335,16 +363,23 @@ class ForumSummary(commands.Cog):
             now_tz = now_utc.astimezone(tz)
             next_run_tz = now_tz.replace(hour=target_hour, minute=target_minute, second=0, microsecond=0)
             
-            if next_run_tz <= now_tz:
-                next_run_tz += datetime.timedelta(days=1)
-            
-            # Convert back to UTC for consistent internal handling
-            next_run_utc = next_run_tz.astimezone(datetime.timezone.utc)
-                
-            # Count back from the next summary time
             if schedule == "weekly":
+                guild_weekly_day = guild_settings.get("weekly_day", 0)
+                # Adjust to the next occurrence of guild_weekly_day
+                days_ahead = guild_weekly_day - next_run_tz.weekday()
+                if days_ahead < 0 or (days_ahead == 0 and next_run_tz <= now_tz):
+                    days_ahead += 7
+                next_run_tz += datetime.timedelta(days=days_ahead)
+                
+                # Convert back to UTC for consistent internal handling
+                next_run_utc = next_run_tz.astimezone(datetime.timezone.utc)
                 last_run = next_run_utc - datetime.timedelta(days=7)
             else:
+                if next_run_tz <= now_tz:
+                    next_run_tz += datetime.timedelta(days=1)
+                
+                # Convert back to UTC for consistent internal handling
+                next_run_utc = next_run_tz.astimezone(datetime.timezone.utc)
                 last_run = next_run_utc - datetime.timedelta(days=1)
         else:
             # Fallback
