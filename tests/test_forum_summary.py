@@ -70,13 +70,13 @@ class TestForumSummary(unittest.IsolatedAsyncioTestCase):
         channel.id = 789
         channel.mention = "#announcement"
         
-        await self.cog.add_summary(ctx, forum, channel, "09:00America/New_York", 60)
+        await self.cog.add_summary(ctx, forum, channel, "daily", "09:00")
         
         guild_data = await self.cog.config.guild(ctx.guild).all()
         self.assertIn("456", guild_data["forums"])
         self.assertIn("789", guild_data["forums"]["456"])
-        self.assertEqual(guild_data["forums"]["456"]["789"]["interval"], 60)
-        self.assertEqual(guild_data["forums"]["456"]["789"]["time"], "09:00America/New_York")
+        self.assertEqual(guild_data["forums"]["456"]["789"]["schedule"], "daily")
+        self.assertEqual(guild_data["forums"]["456"]["789"]["time"], "09:00")
         ctx.send.assert_called_once()
 
     async def test_remove_summary(self):
@@ -112,9 +112,10 @@ class TestForumSummary(unittest.IsolatedAsyncioTestCase):
             if False: yield None
         forum.archived_threads.side_effect = mock_async_iterator
 
-        # Manually inject data (1 day interval, 09:00 UTC)
+        # Manually inject data (daily, 09:00, UTC)
         async with self.cog.config.guild(ctx.guild).forums() as forums:
-            forums["456"] = {"789": {"interval": 1440, "time": "09:00UTC", "last_run": 0}}
+            forums["456"] = {"789": {"schedule": "daily", "time": "09:00", "last_run": 0}}
+        await self.cog.config.guild(ctx.guild).timezone.set("UTC")
             
         # Mock time to 12:00 UTC
         with patch('datetime.datetime') as mock_datetime:
@@ -125,7 +126,7 @@ class TestForumSummary(unittest.IsolatedAsyncioTestCase):
             mock_datetime.timezone = datetime.timezone
             
             # If now is 12:00, next run is 2023-01-02 09:00
-            # Lookback window (1440m = 24h) from next run starts at 2023-01-01 09:00
+            # Lookback window (daily = 1 day) from next run starts at 2023-01-01 09:00
             expected_last_run_ts = int(datetime.datetime(2023, 1, 1, 9, 0, tzinfo=datetime.timezone.utc).timestamp())
             
             await self.cog.test_summary(ctx, forum)
@@ -190,18 +191,21 @@ class TestForumSummary(unittest.IsolatedAsyncioTestCase):
         # Setup data
         forum_id = "456"
         channel_id = "789"
-        # 1 day interval, scheduled at 10:00 America/New_York
+        guild_id = 123
+        # daily, scheduled at 10:00 America/New_York
         # On 2023-01-01, America/New_York is EST (UTC-5). 10:00 EST is 15:00 UTC.
         # On 2023-07-01, America/New_York is EDT (UTC-4). 10:00 EDT is 14:00 UTC.
-        async with self.cog.config.guild(MagicMock(id=123)).forums() as forums:
+        async with self.cog.config.guild(MagicMock(id=guild_id)).forums() as forums:
             forums[forum_id] = {channel_id: {
-                "interval": 1440,
-                "time": "10:00America/New_York",
+                "schedule": "daily",
+                "time": "10:00",
                 "last_run": (datetime.datetime(2022, 12, 31, 15, 0, tzinfo=datetime.timezone.utc)).timestamp()
             }}
+        await self.cog.config.guild(MagicMock(id=guild_id)).timezone.set("America/New_York")
         
         # Mock bot and guild
         guild = MagicMock()
+        guild.id = guild_id
         self.bot.get_guild.return_value = guild
         forum_channel = MagicMock(spec=discord.ForumChannel)
         target_channel = MagicMock(spec=discord.TextChannel)
@@ -221,7 +225,7 @@ class TestForumSummary(unittest.IsolatedAsyncioTestCase):
             self.cog.send_summary.reset_mock()
             
         # Update last_run for next test
-        async with self.cog.config.guild(MagicMock(id=123)).forums() as forums:
+        async with self.cog.config.guild(MagicMock(id=guild_id)).forums() as forums:
              forums[forum_id][channel_id]["last_run"] = (datetime.datetime(2023, 6, 30, 14, 0, tzinfo=datetime.timezone.utc)).timestamp()
 
         # Test 2: Summer (EDT - UTC-4)

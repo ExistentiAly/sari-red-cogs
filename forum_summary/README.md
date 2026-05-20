@@ -21,19 +21,26 @@ If you have this repository added to your Red-DiscordBot instance:
 
 The cog uses a group command `[p]forumsummary` (or `[p]forumsummary`) for all administrative tasks. You must have `Manage Guild` permissions or the `Bot Admin` role to use these commands.
 
+### Set Guild Timezone
+Configure the server-wide timezone used for all summaries:
+```
+[p]forumsummary timezone <timezone>
+```
+- `<timezone>`: IANA timezone name (e.g., `America/New_York`, `Europe/London`, `UTC`).
+
 ### Add a Summary
 To start summarizing a forum channel into a text channel:
 ```
-[p]forumsummary add <forum_channel> <announcement_channel> <time_HH:MMTimezone> [interval_minutes]
+[p]forumsummary add <forum_channel> <announcement_channel> <schedule> <time_HH:MM>
 ```
 - `<forum_channel>`: The forum you want to monitor.
 - `<announcement_channel>`: The text channel where the summary will be posted.
-- `<time_HH:MMTimezone>`: The time of day to send the summary (e.g., `09:00UTC` or `13:30America/New_York`).
-- `[interval_minutes]`: (Optional) Minimum time between summaries in minutes. Defaults to 1440 (24 hours).
+- `<schedule>`: Either `daily` or `weekly`.
+- `<time_HH:MM>`: The time of day to send the summary in 24-hour format (e.g., `09:00` or `21:30`).
 
 **Example:**
-`[p]forumsummary add #general-discussion #news 09:00UTC 1440` (Summarizes every day at 09:00 UTC)
-`[p]forumsummary add #general-discussion #news 09:00America/Los_Angeles 1440` (Summarizes every day at 09:00 local time, respecting DST)
+`[p]forumsummary add #general-discussion #news daily 09:00` (Summarizes every day at 09:00 in the guild's timezone)
+`[p]forumsummary add #general-discussion #news weekly 12:00` (Summarizes every week at 12:00)
 
 ### Remove a Summary
 To stop summarizing a forum to a specific channel:
