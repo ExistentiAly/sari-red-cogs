@@ -105,14 +105,29 @@ class TestForumSummary(unittest.IsolatedAsyncioTestCase):
         channel.id = 789
         channel.mention = "#announcement"
         
-        await self.cog.add_summary(ctx, forum, channel, "daily", "09:00")
+        # Mock time to 2023-01-01 12:00 UTC
+        with patch('datetime.datetime') as mock_datetime:
+            now = datetime.datetime(2023, 1, 1, 12, 0, tzinfo=datetime.timezone.utc)
+            mock_datetime.now.return_value = now
+            mock_datetime.fromtimestamp = datetime.datetime.fromtimestamp
+            mock_datetime.timezone = datetime.timezone
+            
+            # Register daily at 09:00. 
+            # 09:00 has already passed today, so last_run should be 2023-01-01 09:00
+            await self.cog.add_summary(ctx, forum, channel, "daily", "09:00")
+            
+            guild_data = await self.cog.config.guild(ctx.guild).all()
+            expected_last_run = datetime.datetime(2023, 1, 1, 9, 0, tzinfo=datetime.timezone.utc).timestamp()
+            self.assertEqual(guild_data["forums"]["456"]["789"]["last_run"], expected_last_run)
+
+            # Register daily at 15:00.
+            # 15:00 has NOT yet passed today, so last_run should be 2022-12-31 15:00
+            await self.cog.add_summary(ctx, forum, channel, "daily", "15:00")
+            guild_data = await self.cog.config.guild(ctx.guild).all()
+            expected_last_run = datetime.datetime(2022, 12, 31, 15, 0, tzinfo=datetime.timezone.utc).timestamp()
+            self.assertEqual(guild_data["forums"]["456"]["789"]["last_run"], expected_last_run)
         
-        guild_data = await self.cog.config.guild(ctx.guild).all()
-        self.assertIn("456", guild_data["forums"])
-        self.assertIn("789", guild_data["forums"]["456"])
-        self.assertEqual(guild_data["forums"]["456"]["789"]["schedule"], "daily")
-        self.assertEqual(guild_data["forums"]["456"]["789"]["time"], "09:00")
-        ctx.send.assert_called_once()
+        ctx.send.assert_called()
 
     async def test_set_weekly_day(self):
         ctx = MagicMock()
@@ -223,6 +238,48 @@ class TestForumSummary(unittest.IsolatedAsyncioTestCase):
             
             args, _ = ctx.send.call_args_list[-1]
             self.assertIn(f"since <t:{expected_last_run_ts}:f>", args[0])
+
+    async def test_summary_task_delayed(self):
+        # Test that summary triggers even if the task loop is delayed past the exact minute
+        forum = MagicMock(spec=discord.ForumChannel)
+        forum.id = 456
+        channel = MagicMock(spec=discord.TextChannel)
+        channel.id = 789
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 123
+        guild.get_channel.side_effect = lambda id: forum if id == 456 else channel if id == 789 else None
+        self.bot.get_guild.return_value = guild
+
+        # Register daily at 09:00.
+        # Set last_run to 09:00 yesterday.
+        async with self.cog.config.guild(guild).forums() as forums:
+            forums["456"] = {
+                "789": {
+                    "schedule": "daily",
+                    "time": "09:00",
+                    "last_run": datetime.datetime(2023, 1, 1, 9, 0, tzinfo=datetime.timezone.utc).timestamp()
+                }
+            }
+        await self.cog.config.guild(guild).timezone.set("UTC")
+
+        # Mock time to 09:05 on the next day (2023-01-02)
+        # The exact minute (09:00) was missed, but it should still trigger.
+        with patch('datetime.datetime') as mock_datetime:
+            now = datetime.datetime(2023, 1, 2, 9, 5, tzinfo=datetime.timezone.utc)
+            mock_datetime.now.return_value = now
+            mock_datetime.fromtimestamp = datetime.datetime.fromtimestamp
+            mock_datetime.timezone = datetime.timezone
+            
+            # Mock send_summary to verify it's called
+            self.cog.send_summary = AsyncMock()
+            
+            await self.cog.summary_task()
+            
+            self.cog.send_summary.assert_called_once()
+            # Verify last_run was updated to the scheduled time (09:00), not now (09:05)
+            guild_data = await self.cog.config.guild(guild).all()
+            expected_last_run = datetime.datetime(2023, 1, 2, 9, 0, tzinfo=datetime.timezone.utc).timestamp()
+            self.assertEqual(guild_data["forums"]["456"]["789"]["last_run"], expected_last_run)
 
     async def test_send_summary_format(self):
         target = AsyncMock(spec=discord.TextChannel)

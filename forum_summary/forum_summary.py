@@ -74,27 +74,37 @@ class ForumSummary(commands.Cog):
                     # Get current time in target timezone
                     now_tz = now_utc.astimezone(tz)
                     
-                    # Check if it's the right time
-                    if now_tz.hour == target_hour and now_tz.minute == target_minute:
-                        # Check if it's been long enough since last run
-                        # For daily: at least 23 hours
-                        # For weekly: at least 6 days AND correct day of week
-                        elapsed = (now_utc - last_run_utc).total_seconds()
-                        should_run = False
-                        if schedule == "daily" and elapsed >= 23 * 3600:
-                            should_run = True
-                        elif schedule == "weekly" and elapsed >= 6 * 24 * 3600:
-                            guild_weekly_day = settings.get("weekly_day", 0)
-                            if now_tz.weekday() == guild_weekly_day:
-                                should_run = True
+                    # Calculate the most recent scheduled time
+                    scheduled_today = now_tz.replace(hour=target_hour, minute=target_minute, second=0, microsecond=0)
+                    if schedule == "daily":
+                        if now_tz >= scheduled_today:
+                            current_scheduled_tz = scheduled_today
+                        else:
+                            current_scheduled_tz = scheduled_today - datetime.timedelta(days=1)
+                    else: # weekly
+                        guild_weekly_day = settings.get("weekly_day", 0)
+                        days_back = now_tz.weekday() - guild_weekly_day
+                        if days_back < 0:
+                            days_back += 7
                         
-                        if should_run:
-                            target_channel = guild.get_channel(int(channel_id_str))
-                            if target_channel and isinstance(target_channel, discord.TextChannel):
-                                await self.send_summary(forum_channel, target_channel, last_run_utc)
-                            # Update last_run
-                            async with self.config.guild(guild).forums() as forums:
-                                forums[forum_id_str][channel_id_str]["last_run"] = now_utc.timestamp()
+                        current_scheduled_tz = scheduled_today - datetime.timedelta(days=days_back)
+                        if current_scheduled_tz > now_tz:
+                            current_scheduled_tz -= datetime.timedelta(days=7)
+
+                    current_scheduled_utc = current_scheduled_tz.astimezone(datetime.timezone.utc)
+
+                    # Check if we are at or after the scheduled time AND last_run was before it
+                    if now_utc >= current_scheduled_utc and last_run_utc < current_scheduled_utc:
+                        target_channel = guild.get_channel(int(channel_id_str))
+                        if target_channel and isinstance(target_channel, discord.TextChannel):
+                            # For the summary window, we still want to use the period since the previous expected run
+                            # or just use last_run_utc which should be the start of the window.
+                            await self.send_summary(forum_channel, target_channel, last_run_utc)
+                        
+                        # Update last_run to the current scheduled time to maintain consistent windows
+                        # and avoid double triggers if the loop runs again within the same minute.
+                        async with self.config.guild(guild).forums() as forums:
+                            forums[forum_id_str][channel_id_str]["last_run"] = current_scheduled_utc.timestamp()
 
     async def _get_post_count(self, thread: discord.Thread, after: datetime.datetime) -> int:
         """Returns the number of messages in a thread after a certain time."""
@@ -268,6 +278,44 @@ class ForumSummary(commands.Cog):
             await ctx.send("Invalid time format. Please use HH:MM (e.g., 09:00).")
             return
         
+        target_hour = int(match.group(1))
+        target_minute = int(match.group(2))
+        
+        guild_settings = await self.config.guild(ctx.guild).all()
+        guild_tz_name = guild_settings.get("timezone", "UTC")
+        try:
+            tz = zoneinfo.ZoneInfo(guild_tz_name)
+        except Exception:
+            tz = datetime.timezone.utc
+            
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        now_tz = now_utc.astimezone(tz)
+        
+        # Calculate when the "next" run would be
+        target_time_today = now_tz.replace(hour=target_hour, minute=target_minute, second=0, microsecond=0)
+        
+        if schedule == "daily":
+            # If target time today has already passed, next run is tomorrow.
+            # But we want the "previous" run time to be the start of the window.
+            if target_time_today <= now_tz:
+                # Previous run was today at target_hour:target_minute
+                last_run_tz = target_time_today
+            else:
+                # Previous run was yesterday at target_hour:target_minute
+                last_run_tz = target_time_today - datetime.timedelta(days=1)
+        else: # weekly
+            guild_weekly_day = guild_settings.get("weekly_day", 0)
+            # Find the most recent occurrence of target_hour:target_minute on guild_weekly_day
+            days_back = now_tz.weekday() - guild_weekly_day
+            if days_back < 0:
+                days_back += 7
+            
+            last_run_tz = target_time_today - datetime.timedelta(days=days_back)
+            if last_run_tz > now_tz:
+                last_run_tz -= datetime.timedelta(days=7)
+
+        last_run_timestamp = last_run_tz.astimezone(datetime.timezone.utc).timestamp()
+
         async with self.config.guild(ctx.guild).forums() as forums:
             f_id = str(forum.id)
             c_id = str(channel.id)
@@ -277,7 +325,7 @@ class ForumSummary(commands.Cog):
             forums[f_id][c_id] = {
                 "schedule": schedule,
                 "time": time_str,
-                "last_run": datetime.datetime.now(datetime.timezone.utc).timestamp()
+                "last_run": last_run_timestamp
             }
         
         await ctx.send(f"Summary set for {forum.mention} to {channel.mention} {schedule} at {time_str}.")
