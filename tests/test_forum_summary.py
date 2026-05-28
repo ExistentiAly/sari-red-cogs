@@ -281,6 +281,36 @@ class TestForumSummary(unittest.IsolatedAsyncioTestCase):
             expected_last_run = datetime.datetime(2023, 1, 2, 9, 0, tzinfo=datetime.timezone.utc).timestamp()
             self.assertEqual(guild_data["forums"]["456"]["789"]["last_run"], expected_last_run)
 
+    async def test_send_summary_long_field(self):
+        # Test that send_summary handles long content that would exceed 1024 characters
+        target = AsyncMock(spec=discord.TextChannel)
+        forum = MagicMock(spec=discord.ForumChannel)
+        forum.name = "Very Busy Forum"
+        
+        # Create many threads with long names
+        new_threads = []
+        for i in range(25): # More than 10 to test if it goes over
+            t = MagicMock(spec=discord.Thread)
+            t.name = "A very long thread name " + "X" * 50 + f" {i}"
+            t.jump_url = f"https://discord.com/threads/{i}"
+            t.created_at = datetime.datetime.now(datetime.timezone.utc)
+            new_threads.append(t)
+            
+        forum.threads = new_threads
+        forum.archived_threads.side_effect = lambda **kwargs: AsyncMock() # Empty async iterator
+        
+        last_run = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)
+        
+        # We want to see if it sends multiple fields or handles the length
+        with patch.object(self.cog, '_get_post_count', side_effect=AsyncMock(return_value=1)):
+            await self.cog.send_summary(forum, target, last_run)
+            
+        target.send.assert_called()
+        _, kwargs = target.send.call_args
+        embed = kwargs.get("embed")
+        for field in embed.fields:
+            self.assertLessEqual(len(field.value), 1024, f"Field {field.name} is too long: {len(field.value)}")
+
     async def test_send_summary_format(self):
         target = AsyncMock(spec=discord.TextChannel)
         forum = MagicMock(spec=discord.ForumChannel)
