@@ -168,46 +168,93 @@ class ForumSummary(commands.Cog):
                 pass
             return
 
-        embed = discord.Embed(
-            title=f"Forum Summary: {forum.name}",
-            description=f"Activity since <t:{int(last_run.timestamp())}:f>",
-            color=discord.Color.blue(),
-            timestamp=datetime.datetime.now(datetime.timezone.utc)
-        )
-
-        if new_threads:
-            new_threads_formatted = []
-            for t in new_threads[:10]:
-                count = await self._get_post_count(t, last_run)
-                if count > 0:
-                    new_threads_formatted.append(f"• {t.name} ([Link]({t.jump_url})) - {count} {'post' if count == 1 else 'posts'}")
-                else:
-                    # If somehow count is 0 (shouldn't happen for new_threads, but for safety)
-                    new_threads_formatted.append(f"• {t.name} ([Link]({t.jump_url}))")
-            
-            if new_threads_formatted:
-                new_threads_text = "\n".join(new_threads_formatted)
-                if len(new_threads) > 10:
-                    new_threads_text += f"\n*...and {len(new_threads) - 10} more*"
-                embed.add_field(name="New Threads", value=new_threads_text, inline=False)
-
-        if active_threads:
-            # Avoid duplication (a new thread might also be active)
-            unique_active = [t for t in active_threads if t not in new_threads]
-            if unique_active:
-                active_threads_formatted = []
-                for t in unique_active[:10]:
-                    count = await self._get_post_count(t, last_run)
-                    active_threads_formatted.append(f"• {t.name} ([Link]({t.jump_url})) - {count} {'post' if count == 1 else 'posts'}")
-
-                active_threads_text = "\n".join(active_threads_formatted)
-                if len(unique_active) > 10:
-                    active_threads_text += f"\n*...and {len(unique_active) - 10} more*"
-                embed.add_field(name="Active Threads", value=active_threads_text, inline=False)
-
         try:
-            await target_channel.send(embed=embed)
+            # We use multiple embeds if the total character count is too high
+            embeds = []
+            
+            def create_new_embed(is_continuation=False):
+                e = discord.Embed(
+                    title=f"Forum Summary: {forum.name}" + (" (Continued)" if is_continuation else ""),
+                    description=f"Activity since <t:{int(last_run.timestamp())}:f>" if not is_continuation else None,
+                    color=discord.Color.blue(),
+                    timestamp=datetime.datetime.now(datetime.timezone.utc)
+                )
+                return e
+
+            current_embed = create_new_embed()
+            embeds.append(current_embed)
+
+            async def add_to_embed(name, lines):
+                nonlocal current_embed
+                field_content = ""
+                first_field = True
+                
+                for line in lines:
+                    if len(field_content) + len(line) + 1 > 1024:
+                        # Add current field
+                        field_name = name if first_field else f"{name} (cont.)"
+                        
+                        # Check if adding this field would exceed total embed limit (6000)
+                        # A bit conservative: 1024 (field) + 256 (title/desc)
+                        if len(current_embed) + len(field_name) + len(field_content) > 5500:
+                            current_embed = create_new_embed(is_continuation=True)
+                            embeds.append(current_embed)
+                            first_field = True # Reset to original name for new embed
+                            field_name = name
+                        
+                        current_embed.add_field(name=field_name, value=field_content, inline=False)
+                        field_content = line + "\n"
+                        first_field = False
+                    else:
+                        field_content += line + "\n"
+                
+                if field_content:
+                    field_name = name if first_field else f"{name} (cont.)"
+                    if len(current_embed) + len(field_name) + len(field_content) > 5500:
+                        current_embed = create_new_embed(is_continuation=True)
+                        embeds.append(current_embed)
+                        field_name = name
+                    current_embed.add_field(name=field_name, value=field_content, inline=False)
+
+            if new_threads:
+                new_threads_formatted = []
+                # Remove the :10 limit to allow summarizing more threads, 
+                # but we might want some reasonable limit to avoid spamming 100 embeds.
+                # Let's increase it to 50 for now.
+                for t in new_threads[:50]:
+                    count = await self._get_post_count(t, last_run)
+                    if count > 0:
+                        new_threads_formatted.append(f"• {t.name} ([Link]({t.jump_url})) - {count} {'post' if count == 1 else 'posts'}")
+                    else:
+                        new_threads_formatted.append(f"• {t.name} ([Link]({t.jump_url}))")
+                
+                if len(new_threads) > 50:
+                    new_threads_formatted.append(f"*...and {len(new_threads) - 50} more*")
+                
+                if new_threads_formatted:
+                    await add_to_embed("New Threads", new_threads_formatted)
+
+            if active_threads:
+                unique_active = [t for t in active_threads if t not in new_threads]
+                if unique_active:
+                    active_threads_formatted = []
+                    for t in unique_active[:50]:
+                        count = await self._get_post_count(t, last_run)
+                        active_threads_formatted.append(f"• {t.name} ([Link]({t.jump_url})) - {count} {'post' if count == 1 else 'posts'}")
+
+                    if len(unique_active) > 50:
+                        active_threads_formatted.append(f"*...and {len(unique_active) - 50} more*")
+                    
+                    if active_threads_formatted:
+                        await add_to_embed("Active Threads", active_threads_formatted)
+
+            for e in embeds:
+                await target_channel.send(embed=e)
+                
         except discord.Forbidden:
+            pass
+        except Exception:
+            # Fallback for unexpected errors to avoid task death
             pass
 
     @commands.group(name="forumsummary")

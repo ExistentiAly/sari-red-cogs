@@ -73,4 +73,5 @@ This command uses the interval configured for that forum to determine the lookba
 ## Features
 - **Smart Tracking**: It checks both active and archived threads to ensure no activity is missed.
 - **Discord Timestamps**: Uses Discord's relative timestamps to show exactly when the last period started.
+- **Large Summary Support**: Automatically splits summaries into multiple fields or embeds if there is a lot of activity, ensuring no information is lost due to Discord limits.
 - **Mention-based**: Threads are listed using their names with a clickable link for easy navigation.
